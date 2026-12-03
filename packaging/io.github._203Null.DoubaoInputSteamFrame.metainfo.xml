@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github._203Null.DoubaoInputSteamFrame</id>
+  <name>Doubao Voice Input for Steam Frame</name>
+  <summary>Dictate and copy text from the SteamOS desktop</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <description><p>Use the desktop pointer to start and stop dictation with your Steam Frame microphone, then edit and copy the transcript.</p></description>
+  <launchable type="desktop-id">io.github._203Null.DoubaoInputSteamFrame.desktop</launchable>
+  <url type="homepage">https://github.com/203Null/doubao-input-for-linux</url>
+</component>

@@ -1,0 +1,39 @@
+app-id: io.github._203Null.DoubaoInputSteamFrame
+runtime: org.gnome.Platform
+runtime-version: '50'
+sdk: org.gnome.Sdk
+command: doubao-input-steam-frame
+finish-args:
+  - --share=network
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --socket=pulseaudio
+  - --device=dri
+  - --env=DOUBAO_INPUT_STEAM_FRAME=1
+modules:
+  - name: doubao-input
+    buildsystem: simple
+    build-commands:
+      - install -d /app/share/doubao-input
+      - cp -r doubao_input /app/share/doubao-input/
+      - python3 -m zipfile -e websockets-17.4-py3-none-any.whl /app/share/doubao-input
+      - install -Dm755 doubao-input-steam-frame /app/bin/doubao-input-steam-frame
+      - install -Dm644 io.github._203Null.DoubaoInputSteamFrame.desktop /app/share/applications/io.github._203Null.DoubaoInputSteamFrame.desktop
+      - install -Dm644 io.github._203Null.DoubaoInputSteamFrame.metainfo.xml /app/share/metainfo/io.github._203Null.DoubaoInputSteamFrame.metainfo.xml
+      - install -Dm644 doubao_input/resources/logo-128.png /app/share/icons/hicolor/128x128/apps/io.github._203Null.DoubaoInputSteamFrame.png
+    sources:
+      - type: dir
+        path: ../src
+      - type: file
+        path: io.github._203Null.DoubaoInputSteamFrame.desktop
+      - type: file
+        path: io.github._203Null.DoubaoInputSteamFrame.metainfo.xml
+      - type: script
+        dest-filename: doubao-input-steam-frame
+        commands:
+          - export PYTHONPATH=/app/share/doubao-input
+          - exec python3 -m doubao_input "$@"
+      - type: file
+        url: https://files.pythonhosted.org/packages/eb/27/9db924cb0dbf22eade78d98fbae77790f9bf6bc729e6ab29aef9d68e4156/websockets-17.4-py3-none-any.whl
+        sha256: c6bd2c9781915592b209160d0f017d4c7c82ad53075e6b0c24d2a89299e7f9e9

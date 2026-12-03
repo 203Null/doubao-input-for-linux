@@ -1,0 +1,44 @@
+name: Steam Frame Flatpak
+
+on:
+  push:
+    branches: [steam-frame]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
+    env:
+      APP_ID: io.github._203Null.DoubaoInputSteamFrame
+      BUNDLE: doubao-input-steam-frame-aarch64.flatpak
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install build tools and runtime
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder xvfb xauth dbus-x11 pulseaudio pulseaudio-utils
+          flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y --noninteractive flathub org.gnome.Platform//50 org.gnome.Sdk//50
+      - name: Build and test Flatpak
+        run: |
+          flatpak-builder --user --repo=repo --install build-dir packaging/steam-frame.flatpak.yml
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=doubao_test
+          pactl set-default-source doubao_test.monitor
+          xvfb-run -a dbus-run-session -- flatpak run --socket=x11 --command=python3 \
+            --env=PYTHONPATH=/app/share/doubao-input --env=GTK_A11Y=none \
+            "$APP_ID" - < tests/steam_frame_smoke.py
+          flatpak build-bundle --arch=aarch64 --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo \
+            repo "$BUNDLE" "$APP_ID" master
+          sha256sum "$BUNDLE" > "$BUNDLE.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: doubao-input-steam-frame-aarch64
+          path: |
+            doubao-input-steam-frame-aarch64.flatpak
+            doubao-input-steam-frame-aarch64.flatpak.sha256
+          if-no-files-found: error

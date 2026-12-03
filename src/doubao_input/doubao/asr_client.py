@@ -44,6 +44,7 @@ class ASRClient:
         self._pending_audio: list[bytes] = []
         self._lock = threading.Lock()
         self._loop: asyncio.AbstractEventLoop | None = None
+        self._connection: asyncio.Task | None = None
         self._thread: threading.Thread | None = None
 
         # Callbacks (called from asyncio thread - must use GLib.idle_add for GTK)
@@ -60,15 +61,29 @@ class ASRClient:
     def connect(self, params: ASRParams) -> None:
         """Start WebSocket connection on a background asyncio loop."""
         self._loop = asyncio.new_event_loop()
+        self._connection = self._loop.create_task(self._connect_and_listen(params))
         self._thread = threading.Thread(
-            target=self._run_loop, args=(params,), daemon=True
+            target=self._run_loop, daemon=True
         )
         self._thread.start()
 
-    def _run_loop(self, params: ASRParams) -> None:
+    def _run_loop(self) -> None:
         """Run asyncio event loop in background thread."""
         asyncio.set_event_loop(self._loop)
-        self._loop.run_until_complete(self._connect_and_listen(params))
+        try:
+            self._loop.run_until_complete(self._connection)
+        except asyncio.CancelledError:
+            pass
+        finally:
+            with self._lock:
+                self._connected = False
+                self._ws = None
+            pending = asyncio.all_tasks(self._loop)
+            for task in pending:
+                task.cancel()
+            if pending:
+                self._loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
+            self._loop.close()
 
     async def _connect_and_listen(self, params: ASRParams) -> None:
         """Build URL, connect, receive messages."""
@@ -140,9 +155,6 @@ class ASRClient:
 
     def finish_sending(self) -> None:
         """Signal no more audio; keep WS open for final results."""
-        with self._lock:
-            self._pending_audio.clear()
-            self._connected = False
         logger.info("Finished sending audio, waiting for server response")
 
     def disconnect(self) -> None:
@@ -150,10 +162,12 @@ class ASRClient:
         self._connected = False
         with self._lock:
             self._pending_audio.clear()
-        if self._ws and self._loop and self._loop.is_running():
-            asyncio.run_coroutine_threadsafe(
-                self._ws.close(1000, "1000-"), self._loop
-            )
+        if self._loop is not None and self._connection is not None:
+            try:
+                self._loop.call_soon_threadsafe(self._connection.cancel)
+            except RuntimeError:
+                # A connection that already ended has closed its loop.
+                pass
         self._ws = None
         logger.info("Disconnected")
 

@@ -37,6 +37,7 @@ class TranscriptionManager:
         self.using_cached_params = False
         self.awaiting_final_result = False
         self.safety_timer_id: int | None = None
+        self._reset_timer_id: int | None = None
         self._press_started_at: float = 0.0
 
         # Callbacks set by app.py
@@ -53,17 +54,22 @@ class TranscriptionManager:
 
     def _wire_asr_callbacks(self) -> None:
         """Wire ASR client callbacks to marshal from asyncio to GTK thread."""
-        self.asr_client.on_open = lambda: GLib.idle_add(self._on_asr_open)
-        self.asr_client.on_result = lambda text: GLib.idle_add(
-            self._on_asr_result, text
-        )
-        self.asr_client.on_finish = lambda: GLib.idle_add(self._on_asr_finish)
-        self.asr_client.on_error = lambda err: GLib.idle_add(
-            self._on_asr_error, err
-        )
-        self.asr_client.on_auth_error = lambda: GLib.idle_add(
-            self._on_auth_error
-        )
+        client = self.asr_client
+
+        def dispatch(callback):
+            def queue(*args):
+                def deliver():
+                    if client is self.asr_client:
+                        callback(*args)
+                    return GLib.SOURCE_REMOVE
+                GLib.idle_add(deliver)
+            return queue
+
+        client.on_open = dispatch(self._on_asr_open)
+        client.on_result = dispatch(self._on_asr_result)
+        client.on_finish = dispatch(self._on_asr_finish)
+        client.on_error = dispatch(self._on_asr_error)
+        client.on_auth_error = dispatch(self._on_auth_error)
 
     # --- Toggle ---
 
@@ -118,11 +124,7 @@ class TranscriptionManager:
         try:
             self.audio_capture.start(on_audio_data=self.asr_client.send_audio)
         except Exception as e:
-            logger.error("Audio capture failed: %s", e)
-            self.app_state.error_message = "麦克风启动失败"
-            GLib.timeout_add(
-                int(AUTH_EXPIRY_DELAY * 1000), self._reset_to_idle
-            )
+            self.handle_capture_error(e)
             return
 
         # Try cached params first, fall back to WebView extraction
@@ -133,12 +135,26 @@ class TranscriptionManager:
             self.asr_client.connect(cached)
         elif self.on_params_needed:
             self.using_cached_params = False
-            self.on_params_needed(self._on_params_extracted)
+            client = self.asr_client
+            self.on_params_needed(
+                lambda params: self._on_params_extracted(params) if client is self.asr_client else None
+            )
         else:
             self.app_state.error_message = "无法获取连接参数，请重新登录"
-            GLib.timeout_add(
-                int(AUTH_EXPIRY_DELAY * 1000), self._reset_to_idle
-            )
+            self._schedule_reset()
+
+    def handle_capture_error(self, error) -> None:
+        logger.error("Audio capture failed: %s", error)
+        self.app_state.error_message = "麦克风启动或录音失败，请检查系统输入设备"
+        self._schedule_reset()
+
+    def _schedule_reset(self) -> None:
+        def reset():
+            self._reset_timer_id = None
+            return self._reset_to_idle()
+
+        if self._reset_timer_id is None:
+            self._reset_timer_id = GLib.timeout_add(int(AUTH_EXPIRY_DELAY * 1000), reset)
 
     def _stop_recording(self) -> None:
         logger.info("Stopping recording...")
@@ -153,11 +169,11 @@ class TranscriptionManager:
         )
 
     def _safety_timeout(self) -> bool:
+        self.safety_timer_id = None
         if self.app_state.recording_state == RecordingState.STOPPING:
             logger.info("Safety timeout, completing with current text")
             self.awaiting_final_result = False
             self._complete_transcription()
-        self.safety_timer_id = None
         return GLib.SOURCE_REMOVE
 
     # --- ASR callbacks (on GTK main thread via GLib.idle_add) ---
@@ -197,7 +213,7 @@ class TranscriptionManager:
         # treated as auth failure — doing so wipes cached cookies and pops the
         # login window every time the network/proxy is unavailable.
         self.app_state.error_message = "连接出错,请检查网络后重试"
-        GLib.timeout_add(int(AUTH_EXPIRY_DELAY * 1000), self._reset_to_idle)
+        self._schedule_reset()
         return GLib.SOURCE_REMOVE
 
     def _on_auth_error(self) -> bool:
@@ -215,35 +231,33 @@ class TranscriptionManager:
 
     def _reset_to_idle(self) -> bool:
         self.awaiting_final_result = False
+        if self.safety_timer_id is not None:
+            GLib.source_remove(self.safety_timer_id)
+            self.safety_timer_id = None
+        if self._reset_timer_id is not None:
+            GLib.source_remove(self._reset_timer_id)
+            self._reset_timer_id = None
         self.audio_capture.stop()
         self.asr_client.disconnect()
+        self.asr_client = ASRClient()
+        self._wire_asr_callbacks()
         self._set_state(RecordingState.IDLE)
         self.app_state.error_message = None
         if self.on_overlay_hide:
             self.on_overlay_hide()
         self.using_cached_params = False
-        # Clear text after short delay
-        GLib.timeout_add(
-            200, lambda: setattr(self.app_state, "transcription_text", "")
-            or GLib.SOURCE_REMOVE
-        )
+        self.app_state.transcription_text = ""
         return GLib.SOURCE_REMOVE
 
     def handle_cancel(self) -> None:
         if self.app_state.recording_state == RecordingState.IDLE:
             return
         logger.info("Cancelling transcription")
-        self.awaiting_final_result = False
-        self.audio_capture.stop()
-        self.asr_client.disconnect()
         self._reset_to_idle()
 
     def _handle_auth_failure(self) -> None:
         logger.warning("Auth failure, clearing cached params")
         ParamsStore.clear()
-        self.using_cached_params = False
-        self.audio_capture.stop()
-        self.asr_client.disconnect()
         self._reset_to_idle()
         self.app_state.login_status = LoginStatus.NOT_LOGGED_IN
         if self.on_auth_expired:
@@ -261,6 +275,4 @@ class TranscriptionManager:
             self.asr_client.connect(params)
         else:
             self.app_state.error_message = "无法获取连接参数，请重新登录"
-            GLib.timeout_add(
-                int(AUTH_EXPIRY_DELAY * 1000), self._reset_to_idle
-            )
+            self._schedule_reset()

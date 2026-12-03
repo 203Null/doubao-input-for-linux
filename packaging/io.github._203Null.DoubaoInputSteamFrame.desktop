@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Doubao Voice Input for Steam Frame
+Name[zh_CN]=豆包语音输入 · Steam Frame
+Comment=Dictate and copy text from the SteamOS desktop
+Comment[zh_CN]=在 SteamOS 桌面录音转写并复制文字
+Exec=doubao-input-steam-frame
+Icon=io.github._203Null.DoubaoInputSteamFrame
+Terminal=false
+Categories=Utility;Accessibility;

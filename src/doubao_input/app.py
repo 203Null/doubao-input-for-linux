@@ -27,7 +27,6 @@ from doubao_input.doubao.config import INJECT_USE_SHIFT, PASTE_DELAY
 from doubao_input.doubao.params_store import ParamsStore
 from doubao_input.doubao.transcription import TranscriptionManager
 from doubao_input.inject.injector import Injector
-from doubao_input.trigger.evdev_ptt import EvdevPtt
 from doubao_input.ui.control_window import ControlWindow
 from doubao_input.ui.overlay import Overlay
 
@@ -36,8 +35,11 @@ logger = logging.getLogger(__name__)
 
 class DoubaoInputApp(Gtk.Application):
     def __init__(self) -> None:
+        self._steam_frame = os.environ.get("DOUBAO_INPUT_STEAM_FRAME") == "1"
         super().__init__(
-            application_id="com.doubao.Input",
+            application_id=(
+                "io.github._203Null.DoubaoInputSteamFrame" if self._steam_frame else "com.doubao.Input"
+            ),
             flags=Gio_APPLICATION_NON_UNIQUE(),
         )
         # PyGObject does NOT dispatch do_activate() automatically in all
@@ -62,6 +64,9 @@ class DoubaoInputApp(Gtk.Application):
         if not self._setup_done:
             self._setup_done = True
             self._build()
+        if self._steam_frame:
+            self._control.present()
+            return
         if self._control:
             self._control.show()
         # Boot-time proof-of-life: briefly flash the floating overlay so
@@ -79,6 +84,10 @@ class DoubaoInputApp(Gtk.Application):
 
     def _on_shutdown(self, _app) -> None:
         logger.info("shutting down")
+        if self._tm:
+            self._tm.handle_cancel()
+        if self._login_window:
+            self._login_window.destroy()
         if self._ptt:
             self._ptt.stop()
         if self._injector:
@@ -87,6 +96,11 @@ class DoubaoInputApp(Gtk.Application):
     # ---- build ----
 
     def _build(self) -> None:
+        if self._steam_frame:
+            self._build_steam_frame()
+            return
+        from doubao_input.trigger.evdev_ptt import EvdevPtt
+
         self._overlay = Overlay()
         self._injector = Injector()
 
@@ -148,6 +162,21 @@ class DoubaoInputApp(Gtk.Application):
             # Don't block; user can still open the control window to diagnose.
 
         logger.info("build complete")
+
+    def _build_steam_frame(self) -> None:
+        from doubao_input.doubao.steam_frame_audio import SteamFrameAudioCapture
+        from doubao_input.ui.steam_frame_window import SteamFrameWindow
+
+        tm = TranscriptionManager(self.app_state)
+        tm.audio_capture = SteamFrameAudioCapture(tm.handle_capture_error)
+        tm.on_show_login = self._show_login
+        tm.on_params_needed = self._provide_params
+        tm.on_auth_expired = self._on_auth_expired
+        self._tm = tm
+        self.app_state.login_status = (
+            LoginStatus.LOGGED_IN if ParamsStore.has_saved() else LoginStatus.NOT_LOGGED_IN
+        )
+        self._control = SteamFrameWindow(self, self.app_state, tm, self._show_login)
 
     # ---- PTT callbacks (run on GTK main thread) ----
 
@@ -243,7 +272,6 @@ class DoubaoInputApp(Gtk.Application):
 
     def _on_login_detected(self, status: str, nickname: str | None) -> None:
         if status == "loggedIn":
-            self.app_state.login_status = LoginStatus.LOGGED_IN
             logger.info("logged in as %s", nickname)
             # Extract params after a short delay, then close the WebView.
             GLib.timeout_add(800, self._extract_and_close_login)
@@ -254,6 +282,10 @@ class DoubaoInputApp(Gtk.Application):
         def on_params(params):
             if params:
                 ParamsStore.save(params)
+                self.app_state.login_status = LoginStatus.LOGGED_IN
+            else:
+                logger.warning("Could not read Doubao login parameters")
+                return
             if self._login_window:
                 try:
                     self._login_window.hide()

@@ -1,5 +1,25 @@
 # 豆包语音输入法 for Linux
 
+## Steam Frame 版
+
+Steam Frame ARM64 版在 SteamOS 的「Desktop」面板里运行，也可在 Frametop 桌面内打开。用手柄指针点按按钮即可完成录音、转写、编辑与复制。Flatpak 安装在当前用户目录，系统分区可以保持只读。
+
+1. 从 [Steam Frame 发布页](https://github.com/203Null/doubao-input-for-linux/releases) 下载 `doubao-input-steam-frame-aarch64.flatpak`。在头显的桌面里用 Discover 打开安装包，或在下载目录运行：
+
+   ```bash
+   flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+   flatpak install --user ./doubao-input-steam-frame-aarch64.flatpak
+   ```
+
+2. 从桌面应用菜单启动 **豆包语音输入 · Steam Frame**，按提示登录自己的豆包账号。
+3. 点击 **开始录音**，说完点击 **结束录音**。在面板里修改结果后，点击 **复制文字**，然后切回同一桌面的目标应用粘贴。
+
+录音使用 SteamOS 的默认输入设备，音频由豆包在线转写。Steam Frame 版的范围是同一 SteamOS 桌面中的应用，游戏模式和 VR 游戏内没有全局输入集成。
+
+从源码打包可参考 [ARM64 构建工作流](.github/workflows/steam-frame.yml)。
+
+## Linux 原版
+
 > 在 Ubuntu / GNOME / Wayland 上,**按住右 Ctrl 说话,松开就把识别出的文字输入到当前输入框**。
 
 本项目把豆包(Doubao)Web 版的语音识别能力做成一个常驻的全局语音输入法,
