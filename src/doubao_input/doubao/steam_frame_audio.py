@@ -15,6 +15,7 @@ class SteamFrameAudioCapture:
         Gst.init(None)
         self._on_error = on_error
         self._pipeline = None
+        self._error_handler = None
 
     def start(self, on_audio_data) -> None:
         if self._pipeline is not None:
@@ -38,7 +39,7 @@ class SteamFrameAudioCapture:
         sink.connect("new-sample", on_sample)
         bus = pipeline.get_bus()
         bus.add_signal_watch()
-        bus.connect("message::error", self._capture_error, pipeline)
+        self._error_handler = bus.connect("message::error", self._capture_error)
         self._pipeline = pipeline
         if pipeline.set_state(Gst.State.PLAYING) == Gst.StateChangeReturn.FAILURE:
             self.stop()
@@ -47,10 +48,12 @@ class SteamFrameAudioCapture:
     def stop(self) -> None:
         pipeline, self._pipeline = self._pipeline, None
         if pipeline is not None:
-            pipeline.get_bus().remove_signal_watch()
+            bus = pipeline.get_bus()
+            bus.disconnect(self._error_handler)
+            bus.remove_signal_watch()
+            self._error_handler = None
             pipeline.set_state(Gst.State.NULL)
 
-    def _capture_error(self, _bus, message, pipeline) -> None:
-        if pipeline is self._pipeline:
-            error, _debug = message.parse_error()
-            self._on_error(error)
+    def _capture_error(self, _bus, message) -> None:
+        error, _debug = message.parse_error()
+        self._on_error(error)

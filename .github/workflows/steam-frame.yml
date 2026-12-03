@@ -26,6 +26,7 @@ jobs:
       - name: Build and test Flatpak
         run: |
           flatpak-builder --user --repo=repo --install build-dir packaging/steam-frame.flatpak.yml
+          flatpak run "$APP_ID" --help
           pulseaudio --start --exit-idle-time=-1
           pactl load-module module-null-sink sink_name=doubao_test
           pactl set-default-source doubao_test.monitor
